@@ -10,20 +10,10 @@ import {
 import { SignInModal } from '../components/SignInModal';
 import { useSession } from '../components/SessionProvider';
 import { supabaseClient } from '../../lib/supabase-client';
+import type { PublishedEvent } from './types/EventsExperience.types';
 import styles from './events.module.css';
 
 type View = 'discover' | 'calendar' | 'host' | 'profile';
-type PublishedEvent = {
-  name: string;
-  slug: string;
-  starts_at: string | null;
-  ends_at: string | null;
-  timezone: string;
-  venue_name: string | null;
-  city: string | null;
-  country: string | null;
-  description: string | null;
-};
 
 // These showcase cards point to each organizer's canonical event site. New
 // organizer events use the public event view on this page instead.

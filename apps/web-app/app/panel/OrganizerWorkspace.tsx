@@ -667,7 +667,7 @@ export function OrganizerWorkspace({ user }: OrganizerWorkspaceProps) {
                         mode={mode}
                         label={t('eventSlugLabel')}
                         value={draft.slug}
-                        onChangeText={(value) => { setSlugEdited(true); setDraft((current) => ({ ...current, slug: slugFromName(value) })); setFormError(null); }}
+                        onChangeText={(value) => { setSlugEdited(true); setDraft((current) => ({ ...current, slug: value })); setFormError(null); }}
                         placeholder={t('eventSlugPlaceholder')}
                         maxLength={80}
                         autoCapitalize="none"
