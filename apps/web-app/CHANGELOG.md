@@ -5,6 +5,17 @@ All notable changes to the HashPass Club web app will be documented in this file
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and the project follows Semantic Versioning.
 
+## [1.0.71] - 2026-12-21
+
+### Stable
+- Add organizer event drafts and publishing
+
+### Technical Details
+- Version: 1.0.71
+- Release Type: stable
+- Build Number: 20261221022602
+- Release Date: 2026-12-21
+
 ## [1.0.70] - 2026-11-25
 
 ### Stable
