@@ -21,32 +21,56 @@ the script to preview a release. Pushing the tag starts
 
 ## VM deployment
 
-The tag workflow builds `ghcr.io/hashpass-tech/hashpass.tech/inference-console`
-for the app version and deploys the exact published image digest on the OVH VM
-through a dedicated self-hosted GitHub Actions runner labelled
-`inference-production`. The runner
-must be registered only for this repository and must not accept untrusted
-pull-request jobs. It needs Docker Compose, outbound HTTPS access to GitHub and
-GHCR, and membership in the `inference-production` runner group. The
-`inference-production` GitHub environment should require the intended release
-approval before the deploy job starts.
+The tag workflow builds an immutable app image and deploys the published digest
+through a dedicated self-hosted GitHub Actions runner. The runner must be
+registered only for this repository and must not accept untrusted pull-request
+jobs. It needs Docker Compose and outbound HTTPS access to GitHub and GHCR. The
+protected GitHub environment should require the intended release approval
+before the deploy job starts.
 
-The VM must have the Bifrost private Docker network
-`hashpass-inference-relay-private` and a protected file at
-`/etc/hashpass/inference-console.env` containing the app's runtime settings.
-The env file follows `.env.example`: `INFERENCE_CONSOLE_ORIGIN`,
+The tag deploy job joins the private management network and retrieves runtime
+values from Infisical with short-lived GitHub OIDC credentials. Keep these
+values in a dedicated project and use separate paths for console and Bifrost
+runtime settings. The identity should have no organization access, read-only
+access to this project, and trust limited to this repository's protected
+deployment environment and release tags. Do not reuse a local-development
+Universal Auth identity for CI. Runtime files are installed on the encrypted
+volume; the mount path, Infisical project/environment/identity identifiers,
+secret paths, and OIDC audience belong in the protected GitHub environment.
+Network connection settings belong in its protected secrets.
+
+The console env file follows `.env.example`: `INFERENCE_CONSOLE_ORIGIN`,
 `HASH_PASS_LINKS_API_BASE_URL`, `HASHPASS_INFERENCE_AUTH_CLIENT_SECRET`,
 `INFERENCE_DATABASE_URL`, `INFERENCE_SESSION_ENCRYPTION_KEY`, `SUPABASE_URL`,
-`SUPABASE_ANON_KEY`, `HASHPASS_AUTH_ISSUER`, `BIFROST_ADMIN_BASE_URL`,
-`BIFROST_ADMIN_USERNAME`, and `BIFROST_ADMIN_PASSWORD`. The compose service
-joins the Bifrost private network plus its egress network so it can call the
+`SUPABASE_ANON_KEY`, `HASHPASS_AUTH_ISSUER`,
+`HASHPASS_AUTH_TOKEN_AUDIENCE` (use the value in `.env.example`), and
+`BIFROST_ADMIN_BASE_URL`. The `/bifrost` path must provide
+`BIFROST_ADMIN_USERNAME`, `BIFROST_ADMIN_PASSWORD`, and
+`BIFROST_ENCRYPTION_KEY`. CI copies only the Bifrost username and password into
+the console runtime file, so the console does not receive Bifrost's encryption
+key. Bifrost starts with dashboard and management API authentication enabled
+from its config; no setup-token or first-login bootstrap step is needed. The
+Bifrost loopback port remains `18080`. The compose service joins the Bifrost
+private network and its egress network so it can call the
 configured Hashpass auth services while keeping Bifrost administration private.
-Keep that file out of the checkout and runner logs. The workflow binds the
-console to `127.0.0.1:13001`; access it through an approved SSH tunnel while
-the public DNS, TLS, host recovery, and trusted edge rate-limit gates in issue
+
+Create an OIDC-only Infisical machine identity for CI, separate from local
+development identities. Give it read-only access to the dedicated runtime
+project, restrict its trust to the protected deployment environment and app
+release tags, use short-lived tokens, and keep lockout enabled. Keep runtime
+secret files out of Git and never print their values in runner logs. Configure
+these protected environment variables: `INFISICAL_PROJECT_SLUG`,
+`INFISICAL_IDENTITY_ID`, `INFISICAL_ENV_SLUG`, `INFISICAL_OIDC_AUDIENCE`,
+`INFISICAL_CONSOLE_SECRET_PATH`, `INFISICAL_BIFROST_SECRET_PATH`,
+`INFISICAL_HOSTNAME`, `TAILSCALE_AUTH_TAG`, and `INFERENCE_RUNTIME_ROOT`.
+Configure `INFISICAL_TAILNET_IP`, `TAILSCALE_OAUTH_CLIENT_ID`, and
+`TAILSCALE_OIDC_AUDIENCE` as protected environment secrets. Keep the console and Bifrost administration surfaces
+private. Access the console only through an approved private tunnel while the
+public DNS, TLS, host recovery, and trusted edge rate-limit gates in issue
 [#667](https://github.com/hashpass-tech/hashpass.tech/issues/667) remain open.
-The Bifrost management port stays private.
 
 Each deployment checks `/api/health` locally and requires the response version
 to match the tag. A release tag is rejected if its package version differs or
-if the tagged commit is not reachable from `origin/develop`.
+if the tagged commit is not reachable from `origin/develop`. The job removes
+its temporary secret exports and host-file route when it finishes; the
+root-owned runtime files remain only on the encrypted data volume.

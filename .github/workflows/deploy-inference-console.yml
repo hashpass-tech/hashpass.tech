@@ -81,12 +81,168 @@ jobs:
     permissions:
       contents: read
       packages: read
-    timeout-minutes: 15
+      id-token: write
+    timeout-minutes: 30
+    env:
+      INFISICAL_PROJECT_SLUG: ${{ vars.INFISICAL_PROJECT_SLUG }}
+      INFISICAL_IDENTITY_ID: ${{ vars.INFISICAL_IDENTITY_ID }}
+      INFISICAL_ENV_SLUG: ${{ vars.INFISICAL_ENV_SLUG }}
+      INFISICAL_OIDC_AUDIENCE: ${{ vars.INFISICAL_OIDC_AUDIENCE }}
+      INFISICAL_CONSOLE_SECRET_PATH: ${{ vars.INFISICAL_CONSOLE_SECRET_PATH }}
+      INFISICAL_BIFROST_SECRET_PATH: ${{ vars.INFISICAL_BIFROST_SECRET_PATH }}
+      INFISICAL_HOSTNAME: ${{ vars.INFISICAL_HOSTNAME }}
+      INFISICAL_TAILNET_IP: ${{ secrets.INFISICAL_TAILNET_IP }}
+      INFERENCE_RUNTIME_ROOT: ${{ vars.INFERENCE_RUNTIME_ROOT }}
+      TAILSCALE_AUTH_TAG: ${{ vars.TAILSCALE_AUTH_TAG }}
+      TAILSCALE_OAUTH_CLIENT_ID: ${{ secrets.TAILSCALE_OAUTH_CLIENT_ID }}
+      TAILSCALE_OIDC_AUDIENCE: ${{ secrets.TAILSCALE_OIDC_AUDIENCE }}
+      BIFROST_LOOPBACK_PORT: "18080"
     steps:
       - name: Checkout the tagged deployment manifest
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref }}
+
+      - name: Validate protected deployment settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in \
+            INFISICAL_PROJECT_SLUG INFISICAL_IDENTITY_ID INFISICAL_ENV_SLUG \
+            INFISICAL_OIDC_AUDIENCE INFISICAL_CONSOLE_SECRET_PATH \
+            INFISICAL_BIFROST_SECRET_PATH INFISICAL_HOSTNAME INFISICAL_TAILNET_IP \
+            INFERENCE_RUNTIME_ROOT TAILSCALE_AUTH_TAG TAILSCALE_OAUTH_CLIENT_ID \
+            TAILSCALE_OIDC_AUDIENCE; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error title=Deployment configuration is incomplete::$name is not configured in the protected inference-production environment."
+              exit 1
+            fi
+          done
+          [[ "$INFISICAL_PROJECT_SLUG" =~ ^[A-Za-z0-9_-]+$ ]]
+          [[ "$INFISICAL_IDENTITY_ID" =~ ^[A-Fa-f0-9-]+$ ]]
+          [[ "$INFISICAL_ENV_SLUG" =~ ^[A-Za-z0-9_-]+$ ]]
+          [[ "$INFISICAL_OIDC_AUDIENCE" == https://* ]]
+          [[ "$INFISICAL_CONSOLE_SECRET_PATH" == /* && "$INFISICAL_CONSOLE_SECRET_PATH" != *..* ]]
+          [[ "$INFISICAL_BIFROST_SECRET_PATH" == /* && "$INFISICAL_BIFROST_SECRET_PATH" != *..* ]]
+          [[ "$INFISICAL_HOSTNAME" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]]
+          [[ "$INFISICAL_HOSTNAME" != *..* ]]
+          [[ "$TAILSCALE_AUTH_TAG" =~ ^tag:[a-z0-9-]+$ ]]
+          [[ "$INFERENCE_RUNTIME_ROOT" == /* && "$INFERENCE_RUNTIME_ROOT" != / ]]
+          python3 - "$INFISICAL_TAILNET_IP" <<'PY'
+          import ipaddress
+          import sys
+          address = ipaddress.ip_address(sys.argv[1])
+          if address not in ipaddress.ip_network("100.64.0.0/10"):
+              raise SystemExit("configured Infisical address is outside the Tailscale IPv4 range")
+          PY
+
+      - name: Connect to the private Infisical tailnet
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ env.TAILSCALE_OAUTH_CLIENT_ID }}
+          audience: ${{ env.TAILSCALE_OIDC_AUDIENCE }}
+          tags: ${{ env.TAILSCALE_AUTH_TAG }}
+
+      - name: Validate Infisical identifiers and encrypted runtime mount
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount_target="$(findmnt -n -o TARGET --target "$INFERENCE_RUNTIME_ROOT")"
+          test "$mount_target" = "$INFERENCE_RUNTIME_ROOT"
+          runner_user="$(id -un)"
+          runner_group="$(id -gn)"
+          sudo install -d -o "$runner_user" -g "$runner_group" -m 0700 \
+            "$INFERENCE_RUNTIME_ROOT/.ci-secrets"
+          rm -f "$INFERENCE_RUNTIME_ROOT/.ci-secrets/inference-console.env" \
+            "$INFERENCE_RUNTIME_ROOT/.ci-secrets/bifrost.env"
+
+      - name: Route the Infisical hostname over the authenticated tailnet
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo sed -i '/# hashpass-inference-ci$/d' /etc/hosts
+          printf '%s %s # inference-console-ci\n' "$INFISICAL_TAILNET_IP" "$INFISICAL_HOSTNAME" \
+            | sudo tee -a /etc/hosts >/dev/null
+
+      - name: Verify private Infisical HTTPS and TLS
+        shell: bash
+        run: |
+          set -euo pipefail
+          status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --resolve "${INFISICAL_HOSTNAME}:443:${INFISICAL_TAILNET_IP}" \
+            "https://${INFISICAL_HOSTNAME}/api/status")"
+          test "$status" = 200
+
+      - name: Retrieve console runtime secrets from Infisical with GitHub OIDC
+        uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ env.INFISICAL_IDENTITY_ID }}
+          oidc-audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
+          domain: https://${{ env.INFISICAL_HOSTNAME }}
+          project-slug: ${{ env.INFISICAL_PROJECT_SLUG }}
+          env-slug: ${{ env.INFISICAL_ENV_SLUG }}
+          secret-path: ${{ env.INFISICAL_CONSOLE_SECRET_PATH }}
+          include-imports: false
+          recursive: false
+          export-type: file
+          file-output-path: ${{ env.INFERENCE_RUNTIME_ROOT }}/.ci-secrets/inference-console.env
+
+      - name: Retrieve Bifrost runtime secrets from Infisical with GitHub OIDC
+        uses: Infisical/secrets-action@d2e351f16c6ca20d17c85e6c992e04bdeb64e87d # v1.0.18
+        with:
+          method: oidc
+          identity-id: ${{ env.INFISICAL_IDENTITY_ID }}
+          oidc-audience: ${{ env.INFISICAL_OIDC_AUDIENCE }}
+          domain: https://${{ env.INFISICAL_HOSTNAME }}
+          project-slug: ${{ env.INFISICAL_PROJECT_SLUG }}
+          env-slug: ${{ env.INFISICAL_ENV_SLUG }}
+          secret-path: ${{ env.INFISICAL_BIFROST_SECRET_PATH }}
+          include-imports: false
+          recursive: false
+          export-type: file
+          file-output-path: ${{ env.INFERENCE_RUNTIME_ROOT }}/.ci-secrets/bifrost.env
+
+      - name: Validate required runtime settings without printing values
+        shell: bash
+        run: |
+          set -euo pipefail
+          console_env="$INFERENCE_RUNTIME_ROOT/.ci-secrets/inference-console.env"
+          bifrost_env="$INFERENCE_RUNTIME_ROOT/.ci-secrets/bifrost.env"
+          chmod 0600 "$console_env" "$bifrost_env"
+          for key in \
+            INFERENCE_CONSOLE_ORIGIN \
+            HASH_PASS_LINKS_API_BASE_URL \
+            HASHPASS_INFERENCE_AUTH_CLIENT_SECRET \
+            INFERENCE_DATABASE_URL \
+            INFERENCE_SESSION_ENCRYPTION_KEY \
+            SUPABASE_URL \
+            SUPABASE_ANON_KEY \
+            HASHPASS_AUTH_ISSUER \
+            HASHPASS_AUTH_TOKEN_AUDIENCE \
+            BIFROST_ADMIN_BASE_URL; do
+            grep -q "^${key}=" "$console_env" || {
+              echo "::error title=Incomplete console secret set::Missing $key in the Infisical /inference-console path."
+              exit 1
+            }
+          done
+          for key in BIFROST_ADMIN_USERNAME BIFROST_ADMIN_PASSWORD BIFROST_ENCRYPTION_KEY; do
+            grep -q "^${key}=" "$bifrost_env" || {
+              echo "::error title=Incomplete Bifrost secret set::Missing $key in the Infisical /bifrost path."
+              exit 1
+            }
+          done
+          for key in BIFROST_ADMIN_USERNAME BIFROST_ADMIN_PASSWORD; do
+            if grep -q "^${key}=" "$console_env"; then
+              echo "::error title=Duplicate Bifrost credentials::Keep $key only in the Infisical /bifrost path."
+              exit 1
+            fi
+            if [[ "$(grep -c "^${key}=" "$bifrost_env")" != 1 ]]; then
+              echo "::error title=Invalid Bifrost secret set::$key must appear exactly once in the Infisical /bifrost path."
+              exit 1
+            fi
+          done
+          grep -E '^BIFROST_ADMIN_(USERNAME|PASSWORD)=' "$bifrost_env" >> "$console_env"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -102,6 +258,40 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          test "$(findmnt -n -o TARGET --target "$INFERENCE_RUNTIME_ROOT")" = "$INFERENCE_RUNTIME_ROOT"
+          sudo install -d -o root -g docker -m 0750 "$INFERENCE_RUNTIME_ROOT/secrets"
+          sudo install -o root -g docker -m 0640 \
+            "$INFERENCE_RUNTIME_ROOT/.ci-secrets/bifrost.env" \
+            "$INFERENCE_RUNTIME_ROOT/secrets/bifrost.env"
+          sudo install -o root -g docker -m 0640 \
+            "$INFERENCE_RUNTIME_ROOT/.ci-secrets/inference-console.env" \
+            "$INFERENCE_RUNTIME_ROOT/secrets/inference-console.env"
+          sudo install -o root -g root -m 0644 \
+            ops/self-hosted/inference-relay/config.example.json \
+            "$INFERENCE_RUNTIME_ROOT/config.json"
+
+          bifrost_compose=(docker compose \
+            --project-name hashpass-inference-relay \
+            --env-file "$INFERENCE_RUNTIME_ROOT/secrets/bifrost.env" \
+            --file ops/self-hosted/inference-relay/compose.yaml)
+          BIFROST_ENV_FILE="$INFERENCE_RUNTIME_ROOT/secrets/bifrost.env" \
+            BIFROST_CONFIG_FILE="$INFERENCE_RUNTIME_ROOT/config.json" \
+            "${bifrost_compose[@]}" pull bifrost
+          BIFROST_ENV_FILE="$INFERENCE_RUNTIME_ROOT/secrets/bifrost.env" \
+            BIFROST_CONFIG_FILE="$INFERENCE_RUNTIME_ROOT/config.json" \
+            "${bifrost_compose[@]}" up -d bifrost
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --output /dev/null \
+              http://127.0.0.1:18080/health 2>/dev/null; then
+              break
+            fi
+            if [[ "$attempt" = 30 ]]; then
+              echo "Bifrost did not become healthy on its private loopback endpoint."
+              exit 1
+            fi
+            sleep 2
+          done
+
           compose=(docker compose --project-name hashpass-inference-console --file ops/self-hosted/inference-relay/inference-console.compose.yaml)
           "${compose[@]}" pull
           "${compose[@]}" up -d --no-build
@@ -113,6 +303,15 @@ jobs:
             sleep 2
           done
           exit 1
+
+      - name: Remove temporary secret files and tailnet hostname mapping
+        if: always()
+        shell: bash
+        run: |
+          rm -f \
+            "$INFERENCE_RUNTIME_ROOT/.ci-secrets/inference-console.env" \
+            "$INFERENCE_RUNTIME_ROOT/.ci-secrets/bifrost.env"
+          sudo sed -i '/# hashpass-inference-ci$/d' /etc/hosts || true
 
       - name: Log out of GitHub Container Registry
         if: always()

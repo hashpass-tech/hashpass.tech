@@ -5,7 +5,7 @@ services:
     image: docker.io/maximhq/bifrost:v2.9.2
     restart: unless-stopped
     env_file:
-      - .env
+      - ${BIFROST_ENV_FILE:-.env}
     environment:
       APP_DIR: /app/data
       APP_HOST: 0.0.0.0
@@ -16,7 +16,7 @@ services:
       - "8080"
     volumes:
       - bifrost_data:/app/data
-      - ./config.example.json:/app/data/config.json:ro
+      - ${BIFROST_CONFIG_FILE:-./config.example.json}:/app/data/config.json:ro
     networks:
       - private
       - egress

@@ -3,7 +3,7 @@ services:
     image: ${INFERENCE_CONSOLE_IMAGE:?Set an immutable inference-console image tag}
     restart: unless-stopped
     env_file:
-      - /etc/hashpass/inference-console.env
+      - /srv/hashpass-inference/secrets/inference-console.env
     environment:
       NODE_ENV: production
       PORT: "3001"
