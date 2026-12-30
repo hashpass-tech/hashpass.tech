@@ -22,6 +22,7 @@ const projectRoute = readFileSync(`${appRoot}/app/api/admin/projects/route.ts`, 
 const internalKeyRoute = readFileSync(`${appRoot}/app/api/admin/internal-keys/route.ts`, 'utf8');
 const usageRoute = readFileSync(`${appRoot}/app/api/v1/usage/route.ts`, 'utf8');
 const modelLimitsRoute = readFileSync(`${appRoot}/app/api/admin/model-limits/route.ts`, 'utf8');
+const modelLimitEditor = readFileSync(`${appRoot}/components/ModelLimitEditor.tsx`, 'utf8');
 const usageModule = readFileSync(`${appRoot}/lib/server/inference-api-usage.ts`, 'utf8');
 const migration = readFileSync(new URL('../../../db/migrations/V193__inference_service_api.sql', import.meta.url), 'utf8');
 const unknownReservationsMigration = readFileSync(new URL('../../../db/migrations/V199__inference_usage_unknown_reservations.sql', import.meta.url), 'utf8');
@@ -111,12 +112,21 @@ test('A-quant can override a shared model output cap without changing other proj
   assert.match(aQuantOutputOverrideMigration, /WHERE p\.slug = 'a-quant'/);
   assert.match(aQuantOutputOverrideMigration, /m\.provider_model_id IN \('chat-latest', 'openai\/chat-latest'\)/);
   assert.match(aQuantOutputOverrideMigration, /m\.max_output_tokens = 16/);
-  assert.match(aQuantOutputOverrideMigration, /CREATE OR REPLACE FUNCTION inference_relay\.refresh_a_quant_api_limits_for_profile\(\)/);
-  assert.match(aQuantOutputOverrideMigration, /DELETE FROM inference_relay\.project_model_api_limits[\s\S]*?AND max_output_tokens IS NULL/);
+  assert.match(modelQuotaDefaultsMigration, /DROP TRIGGER IF EXISTS inference_model_profiles_refresh_a_quant_limits[\s\S]*?ON inference_relay\.model_profiles/i);
+  assert.match(modelQuotaDefaultsMigration, /DROP FUNCTION IF EXISTS inference_relay\.refresh_a_quant_api_limits_for_profile\(\)/i);
+  assert.match(modelQuotaDefaultsMigration, /DROP TRIGGER IF EXISTS inference_project_model_grants_a_quant_limits[\s\S]*?ON inference_relay\.project_model_grants/i);
+  assert.match(modelQuotaDefaultsMigration, /DROP FUNCTION IF EXISTS inference_relay\.apply_a_quant_api_limits\(\)/i);
+  assert.doesNotMatch(modelQuotaDefaultsMigration, /DELETE FROM inference_relay\.project_model_api_limits/i);
   assert.match(modelsRoute, /COALESCE\(l\.max_output_tokens, m\.max_output_tokens\) AS max_output_tokens/);
   assert.match(chatRoute, /COALESCE\(l\.max_output_tokens, m\.max_output_tokens\) AS max_output_tokens/);
   assert.match(internalKeyRoute, /COALESCE\(l\.max_output_tokens, m\.max_output_tokens\) AS max_output_tokens/);
   assert.match(chatRoute, /selected project model maximum/);
+});
+
+test('reselecting the active quota scope, model, or project preserves the loaded editor', () => {
+  assert.match(modelLimitEditor, /function changeScope\(nextScope: ModelLimitScope\) \{\s*if \(nextScope === scope\) return;/);
+  assert.match(modelLimitEditor, /function selectProfile\(profileId: string\) \{\s*if \(profileId === selectedProfileId\) return;/);
+  assert.match(modelLimitEditor, /function selectProject\(projectId: string\) \{\s*if \(projectId === selectedProjectId\) return;/);
 });
 
 test('admins can set per-model defaults and field-level project overrides that enforce and display consistently', () => {

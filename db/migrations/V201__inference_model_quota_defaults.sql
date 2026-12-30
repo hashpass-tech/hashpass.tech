@@ -47,4 +47,14 @@ REVOKE ALL ON inference_relay.model_profile_api_limits FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON inference_relay.model_profile_api_limits TO inference_relay_console;
 GRANT SELECT, INSERT, UPDATE, DELETE ON inference_relay.project_model_api_limits TO inference_relay_console;
 
+-- The admin quota editor now owns global and per-project policies. Retain all
+-- existing A-quant policies, but stop the legacy triggers from replacing them
+-- with hard-coded values when a profile or grant is changed.
+DROP TRIGGER IF EXISTS inference_model_profiles_refresh_a_quant_limits
+  ON inference_relay.model_profiles;
+DROP FUNCTION IF EXISTS inference_relay.refresh_a_quant_api_limits_for_profile();
+DROP TRIGGER IF EXISTS inference_project_model_grants_a_quant_limits
+  ON inference_relay.project_model_grants;
+DROP FUNCTION IF EXISTS inference_relay.apply_a_quant_api_limits();
+
 COMMIT;

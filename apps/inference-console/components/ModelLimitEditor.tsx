@@ -137,6 +137,7 @@ export function ModelLimitEditor({ profiles, projects, csrfToken }: ModelLimitEd
   }
 
   function changeScope(nextScope: ModelLimitScope) {
+    if (nextScope === scope) return;
     setNotice(null);
     setFormError(null);
     setLoadError(null);
@@ -146,6 +147,7 @@ export function ModelLimitEditor({ profiles, projects, csrfToken }: ModelLimitEd
   }
 
   function selectProfile(profileId: string) {
+    if (profileId === selectedProfileId) return;
     setNotice(null);
     setFormError(null);
     setLoadError(null);
@@ -155,6 +157,7 @@ export function ModelLimitEditor({ profiles, projects, csrfToken }: ModelLimitEd
   }
 
   function selectProject(projectId: string) {
+    if (projectId === selectedProjectId) return;
     setNotice(null);
     setFormError(null);
     setLoadError(null);
