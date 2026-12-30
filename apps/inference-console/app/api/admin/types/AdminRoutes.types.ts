@@ -56,6 +56,8 @@ export type ModelLimitsInput = {
   outputUsdPerMillion?: unknown;
 };
 
+export type NullableDatabaseNumber = number | string | null;
+
 export type GrantInput = { projectId?: unknown; profileId?: unknown; profileIds?: unknown };
 
 export type InternalKeyInput = {

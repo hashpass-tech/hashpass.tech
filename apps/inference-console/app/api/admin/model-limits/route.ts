@@ -1,15 +1,13 @@
 import { NextResponse } from 'next/server';
 import { inferenceDb } from '@/lib/server/database';
 import { readBoundedJson, requireAdminRequest } from '@/lib/server/admin-http';
-import type { ModelLimitsInput } from '../types/AdminRoutes.types';
+import type { ModelLimitsInput, NullableDatabaseNumber } from '../types/AdminRoutes.types';
 
 export const runtime = 'nodejs';
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-type NullableNumber = number | string | null;
-
-function asNumber(value: NullableNumber): number | null {
+function asNumber(value: NullableDatabaseNumber): number | null {
   return value === null ? null : Number(value);
 }
 
@@ -51,10 +49,10 @@ export async function GET(request: Request) {
       global_requests_per_minute: number | null;
       global_concurrent_requests: number | null;
       global_requests_per_day: number | null;
-      global_tokens_per_day: NullableNumber;
-      global_tokens_per_month: NullableNumber;
-      global_input_usd_per_million: NullableNumber;
-      global_output_usd_per_million: NullableNumber;
+      global_tokens_per_day: NullableDatabaseNumber;
+      global_tokens_per_month: NullableDatabaseNumber;
+      global_input_usd_per_million: NullableDatabaseNumber;
+      global_output_usd_per_million: NullableDatabaseNumber;
       project_status: string | null;
       project_policy_id: string | null;
       project_max_context_tokens: number | null;
@@ -62,10 +60,10 @@ export async function GET(request: Request) {
       project_requests_per_minute: number | null;
       project_concurrent_requests: number | null;
       project_requests_per_day: number | null;
-      project_tokens_per_day: NullableNumber;
-      project_tokens_per_month: NullableNumber;
-      project_input_usd_per_million: NullableNumber;
-      project_output_usd_per_million: NullableNumber;
+      project_tokens_per_day: NullableDatabaseNumber;
+      project_tokens_per_month: NullableDatabaseNumber;
+      project_input_usd_per_million: NullableDatabaseNumber;
+      project_output_usd_per_million: NullableDatabaseNumber;
     }>(
       `SELECT m.profile_id, m.public_alias, m.display_name, m.status AS profile_status,
               m.max_context_tokens, m.max_output_tokens,
